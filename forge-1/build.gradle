@@ -1,0 +1,87 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)' // 1.20.x için uygun; 1.21.x'te Forge MDK ne veriyorsa onu bırak
+}
+
+def P = { k -> providers.gradleProperty(k).get() }
+
+// ---- Proje kimliği ----
+group = P('mod_group_id')
+version = P('mod_version')
+base { archivesName = P('mod_id') }
+
+// ---- Java Toolchain ----
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(P('java_version') as int)
+    withSourcesJar()
+}
+
+// ---- ForgeGradle / Mappings ----
+minecraft {
+    mappings channel: 'official', version: P('minecraft_version')
+
+    runs {
+        client {
+            workingDirectory project.file('run')
+            mods { create(P('mod_id')) { source sourceSets.main } }
+        }
+        server {
+            workingDirectory project.file('run')
+            mods { create(P('mod_id')) { source sourceSets.main } }
+        }
+    }
+}
+
+repositories { mavenCentral() }
+
+// ---- Bağımlılıklar ----
+dependencies {
+    minecraft "net.minecraftforge:forge:${P('minecraft_version')}-${P('forge_version')}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// ---- mods.toml / pack.mcmeta expand ----
+tasks.processResources {
+    def repl = [
+            mod_id                  : P('mod_id'),
+            mod_name                : P('mod_name'),
+            mod_version             : version, // project.version
+            mod_license             : P('mod_license'),
+            mod_authors             : P('mod_authors'),
+            mod_description         : P('mod_description'),
+            minecraft_version_range : P('minecraft_version_range'),
+            forge_version_range     : P('forge_version_range'),
+            loader_version_range    : P('loader_version_range'),
+            pack_format             : providers.gradleProperty('pack_format').orElse('34').get()
+    ]
+    inputs.properties(repl)
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand(repl) }
+}
+
+// ---- Java tarafında sabit üreten görev ----
+def genDir = "$buildDir/generated/sources/modconstants/java"
+tasks.register('generateModConstants') {
+    outputs.dir(genDir)
+    doLast {
+        def pkg = P('mod_group_id')
+        def out = file("$genDir/${pkg.replace('.', '/')}")
+        out.mkdirs()
+        file("$out/ModConstants.java").text = """
+            package ${pkg};
+            /** Otomatik üretilir; elle düzenlemeyin. */
+            public final class ModConstants {
+                public static final String MOD_ID = "${P('mod_id')}";
+                public static final String MOD_NAME = "${P('mod_name')}";
+                public static final String VERSION = "${version}";
+                private ModConstants() {}
+            }
+        """.stripIndent()
+    }
+}
+sourceSets.main.java.srcDir(genDir)
+tasks.compileJava.dependsOn(tasks.named('generateModConstants'))
